@@ -1,0 +1,6 @@
+{
+  "name": "AuraDAW",
+  "description": "Offline tablet-first Android DAW inspired by Cubasis 3 with a UAPMD/Remidy-style audio graph, real-time Kotlin PCM DSP engine, AAP plugin scanner, Arranger, Piano Roll, and Console Mixer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

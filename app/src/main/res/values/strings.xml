@@ -1,0 +1,75 @@
+<resources>
+    <string name="app_name">AuraDAW</string>
+
+    <!-- Navigation & Logic Pro View Bar -->
+    <string name="workspace_arranger">Дорожки</string>
+    <string name="workspace_piano_roll">Пиано-ролл</string>
+    <string name="workspace_mixer">Микшер</string>
+    <string name="workspace_tiles">Плитки FX</string>
+    <string name="workspace_surfaces">Поверхности</string>
+    <string name="workspace_browser">Браузер звуков</string>
+    <string name="workspace_plugins">AAP Хост</string>
+    <string name="action_projects">Проекты</string>
+    <string name="action_inspector">Инспектор</string>
+    <string name="action_undo">Отменить</string>
+    <string name="action_redo">Повторить</string>
+    <string name="action_back_arranger">Свернуть</string>
+
+    <!-- Transport -->
+    <string name="transport_rtz">В начало</string>
+    <string name="transport_play">Воспроизведение</string>
+    <string name="transport_pause">Пауза</string>
+    <string name="transport_stop">Стоп</string>
+    <string name="transport_record">Запись MIDI</string>
+    <string name="transport_loop">Цикл L–R</string>
+    <string name="transport_metronome">Метроном</string>
+    <string name="transport_bpm_label">BPM</string>
+
+    <!-- Tracks & Inspector -->
+    <string name="track_add">Дорожка</string>
+    <string name="track_mute">M</string>
+    <string name="track_solo">S</string>
+    <string name="inspector_section_channel">Канал и роутинг</string>
+    <string name="inspector_section_instrument">Инструмент и LFO-модулятор</string>
+    <string name="inspector_section_inserts">Insert-цепочка (PluginList)</string>
+    <string name="inspector_section_aap">AAP Core / IPC Песочница</string>
+    <string name="inspector_add_fx">+ Добавить плагин</string>
+    <string name="inspector_no_track">Выберите дорожку</string>
+    <string name="inspector_delete_track">Удалить дорожку</string>
+
+    <!-- Arranger & Clips -->
+    <string name="clip_edit_midi">Пиано-ролл</string>
+    <string name="clip_duplicate">Дублировать</string>
+    <string name="clip_split">Разрезать</string>
+    <string name="clip_delete">Удалить регион</string>
+    <string name="clip_add">Регион</string>
+
+    <!-- Piano Roll -->
+    <string name="tool_draw">Рисовать</string>
+    <string name="tool_move">Двигать</string>
+    <string name="tool_resize">Длина</string>
+    <string name="tool_erase">Ластик</string>
+    <string name="piano_roll_quantize">Квантизация</string>
+    <string name="piano_roll_velocity">Velocity</string>
+    <string name="piano_roll_no_clip">Выберите MIDI-регион на таймлайне для редактирования</string>
+
+    <!-- Mixer -->
+    <string name="mixer_master">STEREO OUT</string>
+    <string name="mixer_stereo_out">Master Bus</string>
+    <string name="mixer_fx_chain">Эффекты</string>
+
+    <!-- MediaBay & Export -->
+    <string name="mediabay_title">Проекты и экспорт WAV</string>
+    <string name="mediabay_new_empty">Новый проект</string>
+    <string name="mediabay_new_demo">Демо-шаблон</string>
+    <string name="mediabay_export_wav">Экспорт WAV</string>
+    <string name="mediabay_exporting">Рендеринг WAV…</string>
+
+    <!-- AAP Plugin Scanner -->
+    <string name="aap_title">Хост AAP Core / Remidy (Sandboxed IPC)</string>
+    <string name="aap_tab_builtin">Встроенные DSP</string>
+    <string name="aap_tab_external">Внешние AAP</string>
+    <string name="aap_rescan">Сканировать AAP</string>
+    <string name="aap_empty_title">Внешние AAP-сервисы на устройстве не найдены</string>
+    <string name="aap_empty_desc">Сканер проверяет org.androidaudioplugin.AudioPluginService (V2/V3/V4), метаданные #Plugins/#Extensions (AAPXS), порты audio/midi2 и MidiUmpDeviceService. Установите любой AAP APK (например, Dexed AAP или Fluidsynth AAP) и нажмите «Сканировать AAP».</string>
+</resources>

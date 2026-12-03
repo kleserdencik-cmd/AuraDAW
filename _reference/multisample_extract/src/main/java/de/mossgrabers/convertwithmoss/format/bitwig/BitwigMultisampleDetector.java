@@ -1,0 +1,353 @@
+// Written by Jürgen Moßgraber - mossgrabers.de
+// (c) 2019-2026
+// Licensed under LGPLv3 - http://www.gnu.org/licenses/lgpl-3.0.txt
+
+package de.mossgrabers.convertwithmoss.format.bitwig;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+
+import de.mossgrabers.convertwithmoss.core.IMultisampleSource;
+import de.mossgrabers.convertwithmoss.core.INotifier;
+import de.mossgrabers.convertwithmoss.core.detector.AbstractDetector;
+import de.mossgrabers.convertwithmoss.core.model.IGroup;
+import de.mossgrabers.convertwithmoss.core.model.IMetadata;
+import de.mossgrabers.convertwithmoss.core.model.ISampleLoop;
+import de.mossgrabers.convertwithmoss.core.model.ISampleZone;
+import de.mossgrabers.convertwithmoss.core.model.enumeration.LoopType;
+import de.mossgrabers.convertwithmoss.core.model.enumeration.PlayLogic;
+import de.mossgrabers.convertwithmoss.core.model.implementation.DefaultGroup;
+import de.mossgrabers.convertwithmoss.core.model.implementation.DefaultSampleLoop;
+import de.mossgrabers.convertwithmoss.core.model.implementation.DefaultSampleZone;
+import de.mossgrabers.convertwithmoss.core.settings.EmptySettingsUI;
+import de.mossgrabers.convertwithmoss.format.wav.WavFileSampleData;
+import de.mossgrabers.tools.FileUtils;
+import de.mossgrabers.tools.XMLUtils;
+
+
+/**
+ * Detects recursively Bitwig multi-sample files in folders. Files must end with
+ * <i>.multisample</i>.
+ *
+ * @author Jürgen Moßgraber
+ */
+public class BitwigMultisampleDetector extends AbstractDetector<EmptySettingsUI>
+{
+    private static final String ERR_BAD_METADATA_FILE = "IDS_NOTIFY_ERR_BAD_METADATA_FILE";
+
+
+    /**
+     * Constructor.
+     *
+     * @param notifier The notifier
+     */
+    public BitwigMultisampleDetector (final INotifier notifier)
+    {
+        super ("Bitwig Multisample", "Bitwig", notifier, EmptySettingsUI.INSTANCE, ".multisample");
+    }
+
+
+    /** {@inheritDoc} */
+    @Override
+    protected List<IMultisampleSource> readPresetFile (final File file)
+    {
+        try (final ZipFile zipFile = new ZipFile (file))
+        {
+            final ZipEntry entry = zipFile.getEntry ("multisample.xml");
+            if (entry == null)
+            {
+                this.notifier.logError ("IDS_NOTIFY_ERR_NO_METADATA_FILE");
+                return Collections.emptyList ();
+            }
+
+            return this.parseMetadataFile (file, zipFile, entry);
+        }
+        catch (final IOException ex)
+        {
+            this.notifier.logError ("IDS_NOTIFY_ERR_LOAD_FILE", ex);
+            return Collections.emptyList ();
+        }
+    }
+
+
+    /**
+     * Load and parse the metadata description file.
+     *
+     * @param multiSampleFile The file
+     * @param zipFile The ZIP file which contains the description file
+     * @param entry The ZIP entry of the file
+     * @return The result
+     * @throws IOException Error reading the file
+     */
+    private List<IMultisampleSource> parseMetadataFile (final File multiSampleFile, final ZipFile zipFile, final ZipEntry entry) throws IOException
+    {
+        if (this.waitForDelivery ())
+            return Collections.emptyList ();
+
+        try (final InputStream in = zipFile.getInputStream (entry))
+        {
+            final Document document = XMLUtils.parseDocument (new InputSource (in));
+            return this.parseDescription (multiSampleFile, document);
+        }
+        catch (final SAXException ex)
+        {
+            this.notifier.logError (ERR_BAD_METADATA_FILE, ex);
+            return Collections.emptyList ();
+        }
+    }
+
+
+    /**
+     * Process the multi-sample metadata file and the related wave files.
+     *
+     * @param sourceFile The multi-sample file
+     * @param document The metadata XML document
+     * @return The parsed multi-sample source
+     */
+    private List<IMultisampleSource> parseDescription (final File sourceFile, final Document document)
+    {
+        final Element top = document.getDocumentElement ();
+
+        if (!BitwigMultisampleTag.MULTISAMPLE.equals (top.getNodeName ()))
+        {
+            this.notifier.logError (ERR_BAD_METADATA_FILE, "Unknown Root");
+            return Collections.emptyList ();
+        }
+
+        this.checkAttributes (BitwigMultisampleTag.MULTISAMPLE, top.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.MULTISAMPLE));
+        this.checkChildTags (BitwigMultisampleTag.MULTISAMPLE, BitwigMultisampleTag.TOP_LEVEL_TAGS, XMLUtils.getChildElements (top));
+
+        final String name = top.getAttribute ("name");
+        if (name.isBlank ())
+        {
+            this.notifier.logError ("IDS_NOTIFY_ERR_BAD_METADATA_NO_NAME");
+            return Collections.emptyList ();
+        }
+
+        // Parse all groups
+        final Map<Integer, IGroup> indexedGroups = new TreeMap<> ();
+        int groupCounter = 0;
+        for (final Element groupElement: XMLUtils.getChildElementsByName (top, BitwigMultisampleTag.GROUP))
+            groupCounter = this.createGroup (BitwigMultisampleTag.GROUP, indexedGroups, groupCounter, groupElement);
+
+        // Additional group for potentially un-grouped samples
+        indexedGroups.put (Integer.valueOf (-1), new DefaultGroup ());
+
+        // Parse (deprecated) layer tag
+        for (final Element layerElement: XMLUtils.getChildElementsByName (top, BitwigMultisampleTag.LAYER))
+        {
+            groupCounter = this.createGroup (BitwigMultisampleTag.LAYER, indexedGroups, groupCounter, layerElement);
+
+            // Parse all samples of the layer
+            for (final Element sampleElement: XMLUtils.getChildElementsByName (layerElement, BitwigMultisampleTag.SAMPLE, false))
+                this.parseSample (sourceFile, indexedGroups, sampleElement);
+        }
+
+        // Parse all top level samples
+        for (final Element sampleElement: XMLUtils.getChildElementsByName (top, BitwigMultisampleTag.SAMPLE, false))
+            this.parseSample (sourceFile, indexedGroups, sampleElement);
+
+        final IMultisampleSource multisampleSource = this.createMultisampleSource (sourceFile, name, new ArrayList<> (indexedGroups.values ()));
+        this.parseMetadata (top, multisampleSource.getMetadata ());
+
+        this.printUnsupportedElements ();
+        this.printUnsupportedAttributes ();
+
+        return Collections.singletonList (multisampleSource);
+    }
+
+
+    private int createGroup (final String tagName, final Map<Integer, IGroup> indexedGroups, final int groupCounter, final Element groupElement)
+    {
+        this.checkAttributes (tagName, groupElement.getAttributes (), BitwigMultisampleTag.getAttributes (tagName));
+
+        final String k = groupElement.getAttribute ("name");
+        final String groupName = k == null || k.isBlank () ? "Group " + (groupCounter + 1) : k;
+        indexedGroups.put (Integer.valueOf (groupCounter), new DefaultGroup (groupName));
+        return groupCounter + 1;
+    }
+
+
+    /**
+     * Parse the metadata description file.
+     *
+     * @param top The top XML element
+     * @param metadata Where to store the parsed information
+     */
+    private void parseMetadata (final Element top, final IMetadata metadata)
+    {
+        final Element categoryTag = XMLUtils.getChildElementByName (top, BitwigMultisampleTag.CATEGORY);
+        if (categoryTag != null)
+        {
+            metadata.setCategory (XMLUtils.readTextContent (categoryTag));
+            this.checkAttributes (BitwigMultisampleTag.CATEGORY, categoryTag.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.CATEGORY));
+        }
+
+        final Element creatorTag = XMLUtils.getChildElementByName (top, BitwigMultisampleTag.CREATOR);
+        if (creatorTag != null)
+        {
+            metadata.setCreator (XMLUtils.readTextContent (creatorTag));
+            this.checkAttributes (BitwigMultisampleTag.CREATOR, creatorTag.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.CREATOR));
+        }
+
+        final Element descriptionTag = XMLUtils.getChildElementByName (top, BitwigMultisampleTag.DESCRIPTION);
+        if (descriptionTag != null)
+        {
+            metadata.setDescription (XMLUtils.readTextContent (descriptionTag));
+            this.checkAttributes (BitwigMultisampleTag.DESCRIPTION, descriptionTag.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.DESCRIPTION));
+        }
+
+        final List<String> keywords = new ArrayList<> ();
+        final Element keywordsElement = XMLUtils.getChildElementByName (top, BitwigMultisampleTag.KEYWORDS);
+        if (keywordsElement != null)
+        {
+            this.checkAttributes (BitwigMultisampleTag.KEYWORDS, keywordsElement.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.KEYWORDS));
+
+            for (final Element keywordElement: XMLUtils.getChildElementsByName (keywordsElement, BitwigMultisampleTag.KEYWORD, false))
+            {
+                this.checkAttributes (BitwigMultisampleTag.KEYWORD, keywordElement.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.KEYWORD));
+
+                final String k = XMLUtils.readTextContent (keywordElement);
+                if (!k.isBlank ())
+                    keywords.add (k);
+            }
+            metadata.setKeywords (keywords.toArray (new String [keywords.size ()]));
+        }
+    }
+
+
+    /**
+     * Parse the sample information.
+     *
+     * @param zipFile The multi-sample ZIP file
+     * @param indexedGroups The indexed groups
+     * @param sampleElement The XML sample element
+     */
+    private void parseSample (final File zipFile, final Map<Integer, IGroup> indexedGroups, final Element sampleElement)
+    {
+        this.checkAttributes (BitwigMultisampleTag.SAMPLE, sampleElement.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.SAMPLE));
+        this.checkChildTags (BitwigMultisampleTag.SAMPLE, BitwigMultisampleTag.SAMPLE_TAGS, XMLUtils.getChildElements (sampleElement));
+
+        final int groupIndex = XMLUtils.getIntegerAttribute (sampleElement, BitwigMultisampleTag.GROUP, -1);
+        final IGroup group = indexedGroups.computeIfAbsent (Integer.valueOf (groupIndex), groupIdx -> new DefaultGroup ("Group " + (groupIdx.intValue () + 1)));
+
+        final String filename = sampleElement.getAttribute ("file");
+        if (filename == null || filename.isBlank ())
+        {
+            this.notifier.logError (ERR_BAD_METADATA_FILE, "Missing file attribute");
+            return;
+        }
+
+        final File file = new File (filename);
+        final WavFileSampleData sampleData;
+        try
+        {
+            sampleData = new WavFileSampleData (zipFile, file);
+        }
+        catch (final IOException ex)
+        {
+            this.notifier.logError (ERR_BAD_METADATA_FILE, ex);
+            return;
+        }
+        final ISampleZone zone = new DefaultSampleZone (FileUtils.getNameWithoutType (file), sampleData);
+
+        zone.setStart ((int) Math.round (XMLUtils.getDoubleAttribute (sampleElement, "sample-start", -1)));
+        zone.setStop ((int) Math.round (XMLUtils.getDoubleAttribute (sampleElement, "sample-stop", -1)));
+        zone.setGain (XMLUtils.getDoubleAttribute (sampleElement, "gain", 0));
+        zone.setReversed (XMLUtils.getBooleanAttribute (sampleElement, "reverse", false));
+
+        final String zoneLogic = sampleElement.getAttribute ("zone-logic");
+        zone.setPlayLogic (zoneLogic != null && "round-robin".equals (zoneLogic) ? PlayLogic.ROUND_ROBIN : PlayLogic.ALWAYS);
+
+        final Element keyElement = XMLUtils.getChildElementByName (sampleElement, BitwigMultisampleTag.KEY);
+        if (keyElement != null)
+        {
+            this.checkAttributes (BitwigMultisampleTag.KEY, keyElement.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.KEY));
+
+            zone.setKeyRoot (XMLUtils.getIntegerAttribute (keyElement, "root", -1));
+            zone.setKeyLow (XMLUtils.getIntegerAttribute (keyElement, "low", -1));
+            zone.setKeyHigh (XMLUtils.getIntegerAttribute (keyElement, "high", -1));
+            zone.setNoteCrossfadeLow (XMLUtils.getIntegerAttribute (keyElement, "low-fade", -1));
+            zone.setNoteCrossfadeHigh (XMLUtils.getIntegerAttribute (keyElement, "high-fade", -1));
+            zone.setTuning (XMLUtils.getDoubleAttribute (keyElement, "tune", 0));
+
+            setKeyTracking (zone, keyElement);
+        }
+
+        final Element velocityElement = XMLUtils.getChildElementByName (sampleElement, BitwigMultisampleTag.VELOCITY);
+        if (velocityElement != null)
+        {
+            this.checkAttributes (BitwigMultisampleTag.VELOCITY, velocityElement.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.VELOCITY));
+
+            zone.setVelocityLow (XMLUtils.getIntegerAttribute (velocityElement, "low", -1));
+            zone.setVelocityHigh (XMLUtils.getIntegerAttribute (velocityElement, "high", -1));
+            zone.setVelocityCrossfadeLow (XMLUtils.getIntegerAttribute (velocityElement, "low-fade", -1));
+            zone.setVelocityCrossfadeHigh (XMLUtils.getIntegerAttribute (velocityElement, "high-fade", -1));
+        }
+
+        final Element loopElement = XMLUtils.getChildElementByName (sampleElement, BitwigMultisampleTag.LOOP);
+        if (loopElement != null)
+        {
+            this.checkAttributes (BitwigMultisampleTag.LOOP, loopElement.getAttributes (), BitwigMultisampleTag.getAttributes (BitwigMultisampleTag.LOOP));
+
+            final String attribute = loopElement.getAttribute ("mode");
+            if (attribute != null && !"off".equalsIgnoreCase (attribute))
+            {
+                final ISampleLoop loop = new DefaultSampleLoop ();
+                switch (attribute)
+                {
+                    default:
+                    case "loop":
+                        loop.setType (LoopType.FORWARDS);
+                        break;
+                    case "ping-pong":
+                        loop.setType (LoopType.ALTERNATING);
+                        break;
+                }
+                loop.setStart ((int) Math.round (XMLUtils.getDoubleAttribute (loopElement, "start", -1)));
+                loop.setEnd ((int) Math.round (XMLUtils.getDoubleAttribute (loopElement, "stop", -1)));
+                loop.setCrossfade (XMLUtils.getDoubleAttribute (loopElement, "fade", 0));
+                zone.addLoop (loop);
+            }
+        }
+
+        try
+        {
+            sampleData.addZoneData (zone, false, false);
+        }
+        catch (final IOException ex)
+        {
+            this.notifier.logError (ex);
+        }
+
+        group.addSampleZone (zone);
+    }
+
+
+    private static void setKeyTracking (final ISampleZone zone, final Element keyElement)
+    {
+        final String attribute = keyElement.getAttribute ("track");
+        if (attribute == null)
+            return;
+        // Older multi-sample files use true/false
+        if ("true".equals (attribute))
+            zone.setKeyTracking (1.0);
+        else if ("false".equals (attribute))
+            zone.setKeyTracking (0);
+        else
+            zone.setKeyTracking (XMLUtils.getDoubleAttribute (keyElement, "track", 0));
+    }
+}
